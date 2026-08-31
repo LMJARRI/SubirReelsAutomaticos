@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Gestor y Publicador de Reels</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 900px; margin: 30px auto; padding: 0 20px; background: #0b132b; color: #e0e6ed; }
+    .card { background: #1c2541; padding: 24px; border-radius: 12px; border: 1px solid #3a506b; margin-bottom: 20px; }
+    h2, h3 { margin-top: 0; color: #6fffe9; }
+    label { display: block; margin-top: 12px; font-weight: 600; font-size: 13px; }
+    input, select, textarea { width: 100%; padding: 10px; background: #0b132b; border: 1px solid #3a506b; border-radius: 6px; color: white; box-sizing: border-box; }
+    button { padding: 12px; background: #48bfe3; border: none; border-radius: 6px; color: #0b132b; font-weight: bold; cursor: pointer; transition: 0.2s; }
+    button:hover { background: #56cfe1; }
+    .btn-danger { background: #ef476f; color: white; padding: 6px 12px; }
+    .btn-primary { background: #06d6a0; color: #073b4c; font-size: 15px; width: 100%; margin-top: 15px; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
+    .reel-item { background: #141d38; padding: 16px; border-radius: 8px; margin-bottom: 15px; border: 1px solid #293859; }
+    video { width: 100%; max-height: 250px; border-radius: 6px; background: #000; }
+    #status { font-family: monospace; font-size: 13px; color: #48bfe3; white-space: pre-wrap; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>🎬 Gestor de Reels con IA (Lotes, Trial y Programador)</h2>
+
+    <!-- Auth Section -->
+    <div id="authSection">
+      <label>Conectar con Instagram Session ID</label>
+      <input type="text" id="sessionid" placeholder="Pega tu cookie sessionid aquí">
+      <button onclick="loginCookie()" style="margin-top: 10px;">Conectar Cuenta</button>
+    </div>
+
+    <!-- App Section -->
+    <div id="appSection" style="display: none;">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+        <div>Conectado como: <strong id="userDisplay" style="color: #6fffe9;"></strong></div>
+        <button onclick="logout()" class="btn-danger">Desconectar</button>
+      </div>
+
+      <!-- Configuración de Modo -->
+      <div class="card" style="background: #141d38; border-color: #3a506b;">
+        <h3>🧪 Opciones de Publicación</h3>
+        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+          <input type="checkbox" id="isTrial" checked style="width: auto;">
+          Publicar como Reel de prueba (Trial Reel - Oculto del Feed)
+        </label>
+
+        <div id="gradDiv" style="margin-top: 10px;">
+          <label>Estrategia de graduación:</label>
+          <select id="gradMode">
+            <option value="manual">Manual (Tú decides cuándo graduar)</option>
+            <option value="auto_performance">Automático por rendimiento</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Carga y Análisis -->
+      <label>📁 Selecciona tus videos (.mp4, .mov)</label>
+      <input type="file" id="videoFiles" multiple accept="video/mp4,video/quicktime">
+      <button onclick="analyzeBatch()" style="margin-top: 10px; width: 100%;">✨ Subir y Generar Copy con Gemini</button>
+
+      <!-- Lista de Reels Procesados -->
+      <div id="reelsContainer" style="margin-top: 25px;"></div>
+
+      <div id="publishActions" style="display: none;" class="card">
+        <h3>🚀 Publicar o Programar Lote</h3>
+        <label>Fecha y Hora de programación (dejar vacío para publicar de inmediato):</label>
+        <input type="datetime-local" id="scheduledTime">
+        <button onclick="publishAll()" class="btn-primary">Publicar / Programar Todos los Reels</button>
+      </div>
+    </div>
+
+    <div id="status"></div>
+  </div>
+
+  <script>
+    let processedVideos = [];
+    const statusDiv = document.getElementById('status');
+
+    async function checkAuth() {
+      const res = await fetch('/api/me');
+      const data = await res.json();
+      if (data.loggedIn) {
+        document.getElementById('authSection').style.display = 'none';
+        document.getElementById('appSection').style.display = 'block';
+        document.getElementById('userDisplay').textContent = '@' + data.username;
+      } else {
+        document.getElementById('authSection').style.display = 'block';
+        document.getElementById('appSection').style.display = 'none';
+      }
+    }
+    checkAuth();
+
+    async function loginCookie() {
+      const sessionid = document.getElementById('sessionid').value;
+      statusDiv.textContent = 'Conectando con Instagram...';
+      const res = await fetch('/api/login-cookie', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionid })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        statusDiv.textContent = '¡Conectado!';
+        checkAuth();
+      } else {
+        statusDiv.textContent = 'Error: ' + data.error;
+      }
+    }
+
+    async function logout() {
+      await fetch('/api/logout', { method: 'POST' });
+      checkAuth();
+    }
+
+    async function analyzeBatch() {
+      const files = document.getElementById('videoFiles').files;
+      if (!files.length) return alert('Selecciona al menos un video.');
+
+      statusDiv.textContent = 'Subiendo videos y analizando con Gemini 3.6 Flash...';
+      const formData = new FormData();
+      for (let f of files) formData.append('videos', f);
+
+      const res = await fetch('/api/analyze-videos', { method: 'POST', body: formData });
+      const data = await res.json();
+
+      if (res.ok) {
+        processedVideos = data.videos;
+        renderReels();
+        statusDiv.textContent = '¡Análisis completo! Puedes revisar y editar los textos abajo.';
+        document.getElementById('publishActions').style.display = 'block';
+      } else {
+        statusDiv.textContent = 'Error: ' + data.error;
+      }
+    }
+
+    function renderReels() {
+      const container = document.getElementById('reelsContainer');
+      container.innerHTML = '<h3>📋 Lista de Reels Listos</h3>';
+
+      processedVideos.forEach((v, idx) => {
+        const item = document.createElement('div');
+        item.className = 'reel-item';
+        item.innerHTML = `
+          <div class="grid-2">
+            <div>
+              <strong>${v.originalName}</strong>
+              <video src="${v.videoUrl}" controls style="margin-top: 8px;"></video>
+            </div>
+            <div>
+              <label>Descripción y Hashtags (Editable):</label>
+              <textarea id="caption_${idx}" rows="8">${v.caption}</textarea>
+            </div>
+          </div>
+        `;
+        container.appendChild(item);
+      });
+    }
+
+    async function publishAll() {
+      // Tomar los textos actualizados de los inputs
+      processedVideos.forEach((v, idx) => {
+        v.caption = document.getElementById(`caption_${idx}`).value;
+      });
+
+      const isTrial = document.getElementById('isTrial').checked;
+      const gradMode = document.getElementById('gradMode').value;
+      const scheduledTime = document.getElementById('scheduledTime').value;
+
+      statusDiv.textContent = 'Enviando orden de publicación...';
+
+      const res = await fetch('/api/publish-reels', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: processedVideos,
+          isTrial,
+          gradMode,
+          scheduledTime
+        })
+      });
+
+      const data = await res.json();
+      statusDiv.textContent = data.message || JSON.stringify(data);
+    }
+  </script>
+</body>
+</html>
